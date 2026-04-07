@@ -45,15 +45,10 @@ def dtype_size(qd_dtype):
 
 
 def get_qd_arch(arch: str):
-    arch_dict = {
-        "cuda": qd.cuda,
-        "vulkan": qd.vulkan,
-        "opengl": qd.opengl,
-        "metal": qd.metal,
-        "x64": qd.x64,
-        "cc": qd.cc,
-    }
-    return arch_dict[arch]
+    result = getattr(qd, arch, None)
+    if result is None:
+        raise ValueError(f"Unknown or unavailable arch: {arch}")
+    return result
 
 
 def scaled_repeat_times(arch: str, datasize, repeat=1):

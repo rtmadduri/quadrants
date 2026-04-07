@@ -9,6 +9,14 @@ target_sources(llvm_runtime
     kernel_launcher.cpp
   )
 
+# When LLVM is built without RTTI (e.g. ROCm LLVM), typeinfo symbols for
+# LLVM classes are missing.  This stub provides them using the Itanium ABI
+# layout so quadrants code (compiled with RTTI) can inherit from LLVM types.
+if (DEFINED LLVM_ENABLE_RTTI AND NOT LLVM_ENABLE_RTTI)
+    message(STATUS "LLVM built without RTTI — adding llvm_rtti_stub.c")
+    target_sources(llvm_runtime PRIVATE llvm_rtti_stub.c)
+endif()
+
 target_include_directories(llvm_runtime
   PRIVATE
     ${PROJECT_SOURCE_DIR}

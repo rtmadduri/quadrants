@@ -17,6 +17,17 @@ def setup_llvm() -> str:
     """
     Download and install LLVM.
     """
+    # If LLVM_DIR is already set and points to a valid LLVMConfig.cmake, use it
+    # as-is (e.g. ROCm LLVM at /opt/rocm/llvm).
+    existing = os.environ.get("LLVM_DIR", "")
+    if existing:
+        candidate = os.path.join(existing, "LLVMConfig.cmake")
+        if os.path.isfile(candidate):
+            print(f"Using pre-configured LLVM_DIR={existing}")
+            # Return the toolchain root (two levels up from lib/cmake/llvm)
+            from pathlib import Path
+            return str(Path(existing).resolve().parents[2])
+
     u = platform.uname()
 
     llvm_version = "22.1.0"

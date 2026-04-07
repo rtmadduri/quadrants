@@ -18,6 +18,7 @@ JITModule *JITSessionAMDGPU ::add_module(std::unique_ptr<llvm::Module> M,
 
   void *amdgpu_module;
   auto t = Time::get_time();
+  auto context_guard = AMDGPUContext::get_instance().get_guard();
   AMDGPUDriver::get_instance().module_load_data(&amdgpu_module, hsaco.c_str());
   QD_TRACE("AMDGPU load data from module time : {}ms",
            (Time::get_time() - t) * 1000);

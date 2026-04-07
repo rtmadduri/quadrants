@@ -426,29 +426,32 @@ std::unique_ptr<llvm::Module> QuadrantsLLVMContext::module_from_file(
                       Intrinsic::nvvm_barrier_cta_sync_aligned_all, false, {},
                       {get_constant(0)});
 
-      // barrier0_and/or/popc were replaced with barrier_cta_red variants that
+      
+#ifdef QD_WITH_CUDA
+
+// barrier0_and/or/popc were replaced with barrier_cta_red variants that
       // take (i32 barrier_id, i1 pred) instead of (i32 pred) and return
       // i1 (and/or) or i32 (popc) instead of i32.
       auto patch_barrier_red = [&](std::string name, Intrinsic::ID intrin,
-                                   bool result_is_i1) {
-        auto func = module->getFunction(name);
-        if (!func)
+        bool result_is_i1) {
+          auto func = module->getFunction(name);
+          if (!func)
           return;
-        func->deleteBody();
-        auto bb = llvm::BasicBlock::Create(*ctx, "entry", func);
-        IRBuilder<> builder(*ctx);
-        builder.SetInsertPoint(bb);
-        auto *arg = &*func->arg_begin();
-        auto *pred = builder.CreateTrunc(arg, builder.getInt1Ty());
-        llvm::Value *barrier_args[] = {get_constant(0), pred};
-        auto *result = builder.CreateIntrinsic(intrin, ArrayRef<llvm::Type *>{},
-                                               barrier_args);
-        if (result_is_i1)
+          func->deleteBody();
+          auto bb = llvm::BasicBlock::Create(*ctx, "entry", func);
+          IRBuilder<> builder(*ctx);
+          builder.SetInsertPoint(bb);
+          auto *arg = &*func->arg_begin();
+          auto *pred = builder.CreateTrunc(arg, builder.getInt1Ty());
+          llvm::Value *barrier_args[] = {get_constant(0), pred};
+          auto *result = builder.CreateIntrinsic(intrin, ArrayRef<llvm::Type *>{},
+                              barrier_args);
+          if (result_is_i1)
           builder.CreateRet(builder.CreateZExt(result, builder.getInt32Ty()));
-        else
+          else
           builder.CreateRet(result);
-        QuadrantsLLVMContext::mark_inline(func);
-      };
+          QuadrantsLLVMContext::mark_inline(func);
+          };
       patch_barrier_red("block_barrier_and_i32",
                         Intrinsic::nvvm_barrier_cta_red_and_aligned_all, true);
       patch_barrier_red("block_barrier_or_i32",
@@ -456,6 +459,7 @@ std::unique_ptr<llvm::Module> QuadrantsLLVMContext::module_from_file(
       patch_barrier_red("block_barrier_count_i32",
                         Intrinsic::nvvm_barrier_cta_red_popc_aligned_all,
                         false);
+#endif
       patch_intrinsic("warp_barrier", Intrinsic::nvvm_bar_warp_sync, false);
       patch_intrinsic("block_memfence", Intrinsic::nvvm_membar_cta, false);
       patch_intrinsic("grid_memfence", Intrinsic::nvvm_membar_gl, false);
@@ -685,7 +689,7 @@ void QuadrantsLLVMContext::link_module_with_amdgpu_libdevice(
   }
 
   std::string libdevice_files[] = {"ocml.bc",
-                                   "oclc_wavefrontsize64_off.bc",
+                                   "oclc_wavefrontsize64_on.bc",
                                    "ockl.bc",
                                    "oclc_abi_version_400.bc",
                                    "oclc_correctly_rounded_sqrt_off.bc",
