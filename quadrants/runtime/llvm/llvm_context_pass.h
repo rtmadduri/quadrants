@@ -85,6 +85,7 @@ struct AMDGPUConvertAllocaInstAddressSpacePass : public FunctionPass {
     f.addFnAttr("target-cpu",
                 "gfx" + AMDGPUContext::get_instance().get_mcpu().substr(3, 4));
     f.addFnAttr("target-features", "");
+    f.addFnAttr("amdgpu-unsafe-fp-atomics", "true");
     for (auto &bb : f) {
       std::vector<AllocaInst *> alloca_inst_vec;
       for (Instruction &inst : bb) {
@@ -265,6 +266,7 @@ struct AMDGPUConvertFuncParamAddressSpacePass : public ModulePass {
       new_func->addFnAttr(
           "target-cpu",
           "gfx" + AMDGPUContext::get_instance().get_mcpu().substr(3, 4));
+      new_func->addFnAttr("amdgpu-unsafe-fp-atomics", "true");
       new_func->setComdat(f->getComdat());
       f->getParent()->getFunctionList().insert(f->getIterator(), new_func);
       new_func->takeName(f);

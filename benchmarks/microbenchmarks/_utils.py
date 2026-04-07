@@ -52,7 +52,7 @@ def get_qd_arch(arch: str):
 
 
 def scaled_repeat_times(arch: str, datasize, repeat=1):
-    if (arch == "cuda") | (arch == "vulkan") | (arch == "opengl"):
+    if arch in ("cuda", "vulkan", "opengl", "amdgpu"):
         repeat *= 10
     if datasize <= 4 * 1024 * 1024:
         repeat *= 10

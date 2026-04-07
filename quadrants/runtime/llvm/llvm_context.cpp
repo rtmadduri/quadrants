@@ -590,6 +590,129 @@ std::unique_ptr<llvm::Module> QuadrantsLLVMContext::module_from_file(
           "block_dim", llvm::ConstantInt::get(llvm::Type::getInt32Ty(*ctx), 0));
       patch_amdgpu_kernel_dim(
           "grid_dim", llvm::ConstantInt::get(llvm::Type::getInt32Ty(*ctx), 0));
+
+      // --- AMDGPU warp-level intrinsic patches ---
+      // Replace the reduce_* functions with AMDGPU-native versions that
+      // use a single amdgcn.wave.reduce intrinsic + lane-0 atomic, instead
+      // of the CUDA shuffle-based tree reduction.
+
+      auto patch_reduce_i32 =
+          [&](const char *reduce_name, const char *atomic_name,
+              llvm::Intrinsic::ID wave_reduce_id) {
+            auto *func = module->getFunction(reduce_name);
+            auto *atomic_fn = module->getFunction(atomic_name);
+            if (!func || !atomic_fn)
+              return;
+            func->deleteBody();
+            auto &C = *ctx;
+            auto *i32_ty = llvm::Type::getInt32Ty(C);
+
+            auto *entry = llvm::BasicBlock::Create(C, "entry", func);
+            auto *do_atomic = llvm::BasicBlock::Create(C, "do_atomic", func);
+            auto *done = llvm::BasicBlock::Create(C, "done", func);
+
+            IRBuilder<> builder(C);
+            builder.SetInsertPoint(entry);
+
+            auto arg_it = func->arg_begin();
+            llvm::Value *result_ptr = &*(arg_it++);
+            llvm::Value *val = &*(arg_it++);
+
+            auto *wave_sum = builder.CreateIntrinsic(
+                wave_reduce_id, {i32_ty}, {val, builder.getInt32(0)});
+
+            auto *lane_lo = builder.CreateIntrinsic(
+                Intrinsic::amdgcn_mbcnt_lo, {},
+                {builder.getInt32(0xFFFFFFFF), builder.getInt32(0)});
+            auto *lane_id = builder.CreateIntrinsic(
+                Intrinsic::amdgcn_mbcnt_hi, {},
+                {builder.getInt32(0xFFFFFFFF), lane_lo});
+            auto *is_lane0 =
+                builder.CreateICmpEQ(lane_id, builder.getInt32(0));
+            builder.CreateCondBr(is_lane0, do_atomic, done);
+
+            builder.SetInsertPoint(do_atomic);
+            builder.CreateCall(atomic_fn, {result_ptr, wave_sum});
+            builder.CreateBr(done);
+
+            builder.SetInsertPoint(done);
+            builder.CreateRet(val);
+            QuadrantsLLVMContext::mark_inline(func);
+          };
+
+      patch_reduce_i32("reduce_add_i32", "atomic_add_i32",
+                        Intrinsic::amdgcn_wave_reduce_add);
+      patch_reduce_i32("reduce_min_i32", "atomic_min_i32",
+                        Intrinsic::amdgcn_wave_reduce_min);
+      patch_reduce_i32("reduce_max_i32", "atomic_max_i32",
+                        Intrinsic::amdgcn_wave_reduce_max);
+      patch_reduce_i32("reduce_and_i32", "atomic_and_i32",
+                        Intrinsic::amdgcn_wave_reduce_and);
+      patch_reduce_i32("reduce_or_i32", "atomic_or_i32",
+                        Intrinsic::amdgcn_wave_reduce_or);
+      patch_reduce_i32("reduce_xor_i32", "atomic_xor_i32",
+                        Intrinsic::amdgcn_wave_reduce_xor);
+
+      // For f32 reductions: wave_reduce_fmin/fmax exist but there is no
+      // wave_reduce_fadd. With Fix 1 (amdgpu-unsafe-fp-atomics), native
+      // float atomics are fast, so f32 reduce_add just does a per-thread
+      // atomic (the original fallback path, now using fast hardware atomics).
+      // For min/max we can use the wave intrinsics.
+      auto patch_reduce_f32_minmax =
+          [&](const char *reduce_name, const char *atomic_name,
+              llvm::Intrinsic::ID wave_reduce_id) {
+            auto *func = module->getFunction(reduce_name);
+            auto *atomic_fn = module->getFunction(atomic_name);
+            if (!func || !atomic_fn)
+              return;
+            func->deleteBody();
+            auto &C = *ctx;
+            auto *f32_ty = llvm::Type::getFloatTy(C);
+
+            auto *entry = llvm::BasicBlock::Create(C, "entry", func);
+            auto *do_atomic = llvm::BasicBlock::Create(C, "do_atomic", func);
+            auto *done = llvm::BasicBlock::Create(C, "done", func);
+
+            IRBuilder<> builder(C);
+            builder.SetInsertPoint(entry);
+
+            auto arg_it = func->arg_begin();
+            llvm::Value *result_ptr = &*(arg_it++);
+            llvm::Value *val = &*(arg_it++);
+
+            auto *wave_val = builder.CreateIntrinsic(
+                wave_reduce_id, {f32_ty}, {val, builder.getInt32(0)});
+
+            auto *lane_lo = builder.CreateIntrinsic(
+                Intrinsic::amdgcn_mbcnt_lo, {},
+                {builder.getInt32(0xFFFFFFFF), builder.getInt32(0)});
+            auto *lane_id = builder.CreateIntrinsic(
+                Intrinsic::amdgcn_mbcnt_hi, {},
+                {builder.getInt32(0xFFFFFFFF), lane_lo});
+            auto *is_lane0 =
+                builder.CreateICmpEQ(lane_id, builder.getInt32(0));
+            builder.CreateCondBr(is_lane0, do_atomic, done);
+
+            builder.SetInsertPoint(do_atomic);
+            builder.CreateCall(atomic_fn, {result_ptr, wave_val});
+            builder.CreateBr(done);
+
+            builder.SetInsertPoint(done);
+            builder.CreateRet(val);
+            QuadrantsLLVMContext::mark_inline(func);
+          };
+
+      patch_reduce_f32_minmax("reduce_min_f32", "atomic_min_f32",
+                               Intrinsic::amdgcn_wave_reduce_fmin);
+      patch_reduce_f32_minmax("reduce_max_f32", "atomic_max_f32",
+                               Intrinsic::amdgcn_wave_reduce_fmax);
+
+      // reduce_add_f32: no wave_reduce_fadd intrinsic exists. With
+      // amdgpu-unsafe-fp-atomics (Fix 1), the per-thread atomic fallback
+      // is now a fast native instruction, so we leave reduce_add_f32 using
+      // its original body (per-thread atomic via the cuda_active_mask==0
+      // branch, which calls atomic_add_f32 natively).
+      // Nothing to patch — the existing body is correct with the stubs.
 #endif
     }
   }

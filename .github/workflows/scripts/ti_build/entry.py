@@ -72,11 +72,12 @@ def action_wheel():
     setup_os_pkgs()
     sccache, python = setup_basic_build_env()
 
-    # Explicitly start sccache server before the build
-    if _is_sccache_running():
-        print("sccache already appears to be running")
-    else:
-        sccache("--start-server")
+    # Stop any stale sccache server, then start a fresh one
+    try:
+        sccache("--stop-server")
+    except CommandFailed:
+        pass
+    sccache("--start-server")
 
     handle_alternate_actions()
     build_wheel(python)

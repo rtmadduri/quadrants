@@ -73,8 +73,9 @@ std::string JITSessionAMDGPU::compile_module_to_hsaco(
   options.NoZerosInBSS = 0;
   options.GuaranteedTailCallOpt = 0;
 
+  std::string features = "+atomic-fadd-rtn-insts,+atomic-fadd-no-rtn-insts";
   std::unique_ptr<llvm::TargetMachine> machine(target->createTargetMachine(
-      triple_str, AMDGPUContext::get_instance().get_mcpu(), "", options,
+      triple_str, AMDGPUContext::get_instance().get_mcpu(), features, options,
       llvm::Reloc::PIC_, llvm::CodeModel::Small,
       llvm::CodeGenOptLevel::Aggressive));
 
