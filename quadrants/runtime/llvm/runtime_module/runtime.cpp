@@ -1042,8 +1042,8 @@ void runtime_initialize_memory(LLVMRuntime *runtime,
   }
 }
 
-void runtime_initialize_rand_states_cuda(LLVMRuntime *runtime,
-                                         int starting_rand_state) {
+void runtime_initialize_rand_states_parallel(LLVMRuntime *runtime,
+                                              int starting_rand_state) {
   int i = block_dim() * block_idx() + thread_idx();
   initialize_rand_state(&runtime->rand_states[i], starting_rand_state + i);
 }

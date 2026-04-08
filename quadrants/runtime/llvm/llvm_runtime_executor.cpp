@@ -720,10 +720,10 @@ void LlvmRuntimeExecutor::materialize_runtime(KernelProfilerBase *profiler,
     }
   }
 
-  if (config_.arch == Arch::cuda) {
-    QD_TRACE("Initializing {} random states using CUDA", num_rand_states);
+  if (config_.arch == Arch::cuda || config_.arch == Arch::amdgpu) {
+    QD_TRACE("Initializing {} random states using GPU", num_rand_states);
     runtime_jit->launch<void *, int>(
-        "runtime_initialize_rand_states_cuda", config_.saturating_grid_dim,
+        "runtime_initialize_rand_states_parallel", config_.saturating_grid_dim,
         config_.max_block_dim, 0, llvm_runtime_, starting_rand_state);
   } else {
     QD_TRACE("Initializing {} random states (serially)", num_rand_states);
